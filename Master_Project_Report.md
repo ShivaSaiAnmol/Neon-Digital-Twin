@@ -2,12 +2,10 @@
 
 **Project Title:** Neon Twin Forge - AI Digital Twin Platform
 
-**Submitted by:** [Your Name]
-**Roll No:** [Your Roll No]
+**Submitted by:** D. Shiva sai Anmol
 
-**Guided by:** [Guide Name]
-**Department of:** [Department Name]
-**Institution:** [Institution Name]
+**Guided by:** VENU
+**Department of:** CSE-AIML
 
 ---
 
