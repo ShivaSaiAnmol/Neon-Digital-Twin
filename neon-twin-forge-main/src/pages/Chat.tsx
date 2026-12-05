@@ -1,6 +1,6 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Link, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import {
   Send,
   Mic,
@@ -10,7 +10,9 @@ import {
   Smile,
   Heart,
   Zap,
-  X
+  X,
+  Plus,
+  Trash2
 } from "lucide-react";
 import { Navbar } from "@/components/layout/Navbar";
 import { AnimeButton } from "@/components/ui/anime-button";
@@ -19,89 +21,115 @@ import twinService from "@/services/twinService";
 import { toast } from "sonner";
 import useSpeechRecognition from "@/hooks/useSpeechRecognition";
 
+// ── Types ────────────────────────────────────────────────────────────────────
+
 interface Message {
-  id: number;
+  id: string | number;
   text: string;
   sender: "user" | "twin";
   timestamp: Date;
   emotion?: "happy" | "thoughtful" | "excited";
 }
 
-const mockConversations = [
-  { id: 1, title: "Career Decision", date: "Today", unread: 2 },
-  { id: 2, title: "Weekend Plans", date: "Yesterday", unread: 0 },
-  { id: 3, title: "Learning Goals", date: "2 days ago", unread: 0 },
-  { id: 4, title: "Relationship Talk", date: "3 days ago", unread: 0 },
-  { id: 5, title: "Health & Fitness", date: "1 week ago", unread: 0 },
-];
+interface Session {
+  _id: string;        // sessionId
+  title: string;      // first user message text
+  createdAt: string;
+  updatedAt: string;
+}
 
-const initialMessages: Message[] = [];
+// ── Helpers ──────────────────────────────────────────────────────────────────
+
+const generateSessionId = () =>
+  `session_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+
+const formatRelativeTime = (date: Date | string) => {
+  const d = typeof date === "string" ? new Date(date) : date;
+  const diff = Math.floor((Date.now() - d.getTime()) / 1000);
+  if (diff < 60) return "Just now";
+  if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
+  if (diff < 172800) return "Yesterday";
+  return `${Math.floor(diff / 86400)}d ago`;
+};
 
 const getEmotionIcon = (emotion?: string) => {
   switch (emotion) {
-    case "happy": return <Smile className="w-4 h-4" />;
+    case "happy":      return <Smile className="w-4 h-4" />;
     case "thoughtful": return <Brain className="w-4 h-4" />;
-    case "excited": return <Zap className="w-4 h-4" />;
-    default: return <Heart className="w-4 h-4" />;
+    case "excited":    return <Zap className="w-4 h-4" />;
+    default:           return <Heart className="w-4 h-4" />;
   }
 };
 
+// ── Component ─────────────────────────────────────────────────────────────────
+
 export default function Chat() {
   const navigate = useNavigate();
-  const [messages, setMessages] = useState<Message[]>(initialMessages);
+
+  // active session
+  const [sessionId, setSessionId] = useState<string>(generateSessionId);
+  const [sessions, setSessions] = useState<Session[]>([]);
+  const [messages, setMessages] = useState<Message[]>([]);
   const [inputValue, setInputValue] = useState("");
   const [isTyping, setIsTyping] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
-  const scrollToBottom = () => {
+  const scrollToBottom = () =>
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  };
 
-  useEffect(() => {
-    scrollToBottom();
-  }, [messages]);
+  useEffect(() => { scrollToBottom(); }, [messages]);
 
-  // Auth Check & History Fetch
+  // ── Auth guard & initial load ──────────────────────────────────────────────
+
+  const fetchSessions = useCallback(async () => {
+    try {
+      const data = await twinService.getSessions();
+      setSessions(data);
+    } catch {
+      // silently ignore
+    }
+  }, []);
+
+  const loadSession = useCallback(async (sid: string) => {
+    setSessionId(sid);
+    setMessages([]);
+    try {
+      const history = await twinService.getHistory(sid);
+      if (history?.length > 0) {
+        setMessages(
+          history.map((m: any) => ({
+            id: m._id,
+            text: m.text,
+            sender: m.sender,
+            timestamp: new Date(m.timestamp),
+            emotion: m.emotion,
+          }))
+        );
+      }
+    } catch {
+      toast.error("Failed to load conversation.");
+    }
+  }, []);
+
   useEffect(() => {
     const token = localStorage.getItem("token");
-    if (!token) {
-      navigate("/login");
-      return;
-    }
+    if (!token) { navigate("/login"); return; }
 
-    // Fetch History
-    const fetchHistory = async () => {
-      try {
-        const history = await twinService.getHistory();
-        if (history && history.length > 0) {
-          // Map backend messages to frontend format
-          const formattedMessages: Message[] = history.map((msg: any) => ({
-            id: msg._id,
-            text: msg.text,
-            sender: msg.sender, // 'user' | 'twin' - matches interface
-            timestamp: new Date(msg.timestamp),
-            emotion: msg.emotion
-          }));
-          setMessages(formattedMessages);
-        }
-      } catch (error) {
-        console.error("Failed to fetch chat history:", error);
-      }
-    };
+    // Load sessions sidebar
+    fetchSessions();
+  }, [navigate, fetchSessions]);
 
-    fetchHistory();
-  }, [navigate]);
+  // ── Speech ──────────────────────────────────────────────────────────────────
 
-  const { isListening, transcript, startListening, stopListening, resetTranscript, hasRecognitionSupport } = useSpeechRecognition();
+  const { isListening, transcript, startListening, stopListening, resetTranscript, hasRecognitionSupport } =
+    useSpeechRecognition();
 
-  // Sync transcript to input
-  useEffect(() => {
-    if (transcript) {
-      setInputValue(transcript);
-    }
-  }, [transcript]);
+  useEffect(() => { if (transcript) setInputValue(transcript); }, [transcript]);
+
+  // ── Send message ───────────────────────────────────────────────────────────
 
   const handleSend = async () => {
     if (!inputValue.trim()) return;
@@ -115,52 +143,78 @@ export default function Chat() {
 
     setMessages((prev) => [...prev, userMessage]);
     setInputValue("");
-    resetTranscript(); // Clear voice buffer
+    resetTranscript();
     setIsTyping(true);
 
     try {
-      const data = await twinService.chat(userMessage.text);
+      const data = await twinService.chat(userMessage.text, sessionId);
 
       const twinMessage: Message = {
         id: Date.now() + 1,
         text: data.response,
         sender: "twin",
         timestamp: new Date(),
-        emotion: data.emotion || "thoughtful", // Use backend emotion if available
+        emotion: data.emotion || "thoughtful",
       };
 
       setMessages((prev) => [...prev, twinMessage]);
 
+      // Refresh sidebar sessions (new session might appear)
+      fetchSessions();
     } catch (error: any) {
       console.error("Chat Error:", error);
-      const errorMessage = error.response?.data?.error || "Failed to reach Digital Twin. Server might be offline.";
-      toast.error(errorMessage);
+      toast.error(error.response?.data?.error || "Failed to reach Digital Twin.");
     } finally {
       setIsTyping(false);
     }
   };
 
   const handleKeyPress = (e: React.KeyboardEvent) => {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      handleSend();
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); handleSend(); }
+  };
+
+  const toggleListening = () => isListening ? stopListening() : startListening();
+
+  // ── New chat ───────────────────────────────────────────────────────────────
+
+  const handleNewChat = () => {
+    setSessionId(generateSessionId());
+    setMessages([]);
+    setSidebarOpen(false);
+  };
+
+  // ── Delete session ─────────────────────────────────────────────────────────
+
+  const handleDeleteSession = async (sid: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!window.confirm("Delete this conversation?")) return;
+    try {
+      await twinService.clearHistory(sid);
+      setSessions((prev) => prev.filter((s) => s._id !== sid));
+      if (sid === sessionId) handleNewChat();
+      toast.success("Conversation deleted.");
+    } catch {
+      toast.error("Failed to delete conversation.");
     }
   };
 
-  const toggleListening = () => {
-    if (isListening) {
-      stopListening();
-    } else {
-      startListening();
-    }
-  };
+  // ── Filtered sessions for search ───────────────────────────────────────────
+
+  const filteredSessions = searchQuery.trim()
+    ? sessions.filter((s) =>
+        s.title.toLowerCase().includes(searchQuery.toLowerCase())
+      )
+    : sessions;
+
+  // ── Render ─────────────────────────────────────────────────────────────────
 
   return (
     <div className="min-h-screen bg-background flex flex-col">
       <Navbar />
 
       <div className="flex-1 flex pt-24">
-        {/* Sidebar */}
+
+        {/* ── Sidebar ── */}
         <AnimatePresence>
           {(sidebarOpen || window.innerWidth >= 1024) && (
             <motion.aside
@@ -168,69 +222,94 @@ export default function Chat() {
               animate={{ x: 0, opacity: 1 }}
               exit={{ x: -300, opacity: 0 }}
               className={cn(
-                "w-80 border-r border-border/50 bg-card/30 backdrop-blur-xl p-4",
+                "w-72 border-r border-border/50 bg-card/30 backdrop-blur-xl flex flex-col py-4 px-2",
                 "fixed lg:relative inset-y-0 left-0 z-40 pt-24 lg:pt-4",
-                "hidden lg:block"
+                "hidden lg:flex"
               )}
             >
-              <div className="flex items-center justify-between mb-4 lg:hidden">
-                <h2 className="font-display font-semibold">Conversations</h2>
+              {/* Mobile close */}
+              <div className="flex items-center justify-between mb-2 px-2 lg:hidden">
+                <h2 className="font-display font-semibold text-sm">Conversations</h2>
                 <button onClick={() => setSidebarOpen(false)}>
-                  <X className="w-5 h-5" />
+                  <X className="w-4 h-4" />
                 </button>
               </div>
 
+              {/* New Chat */}
+              <button
+                onClick={handleNewChat}
+                className="w-full flex items-center gap-3 px-3 py-2 mb-1 rounded-lg text-sm hover:bg-muted/60 transition-colors"
+              >
+                <Plus className="w-4 h-4 flex-shrink-0" />
+                <span className="font-medium">New chat</span>
+              </button>
+
               {/* Search */}
-              <div className="relative mb-4">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+              <div className="flex items-center gap-2 px-3 py-2 mb-3 rounded-lg hover:bg-muted/40 transition-colors">
+                <Search className="w-4 h-4 flex-shrink-0 text-muted-foreground" />
                 <input
                   type="text"
-                  placeholder="Search messages..."
+                  placeholder="Search chats"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full pl-10 pr-4 py-2 rounded-xl bg-input/50 border border-border/50 text-sm focus:outline-none focus:border-primary"
+                  className="bg-transparent outline-none w-full text-sm placeholder:text-muted-foreground"
                 />
               </div>
 
-              {/* Conversation List */}
-              <div className="space-y-2">
-                {mockConversations.map((conv) => (
-                  <motion.button
-                    key={conv.id}
-                    className={cn(
-                      "w-full p-3 rounded-xl text-left transition-all",
-                      conv.id === 1
-                        ? "bg-primary/20 border border-primary/30"
-                        : "hover:bg-muted/50"
+              {/* Sessions list */}
+              <div className="flex-1 overflow-y-auto space-y-0.5">
+                {sessions.length === 0 ? (
+                  <p className="text-xs text-muted-foreground px-3 py-4 text-center">
+                    No conversations yet.
+                  </p>
+                ) : (
+                  <>
+                    <p className="text-[10px] font-semibold text-muted-foreground px-3 mb-1 uppercase tracking-widest">
+                      Recents
+                    </p>
+                    {filteredSessions.length === 0 ? (
+                      <p className="text-xs text-muted-foreground px-3 py-2">
+                        No results found.
+                      </p>
+                    ) : (
+                      filteredSessions.map((session) => (
+                        <motion.div
+                          key={session._id}
+                          onClick={() => loadSession(session._id)}
+                          className={cn(
+                            "group w-full flex items-center justify-between px-3 py-2 rounded-lg cursor-pointer transition-colors",
+                            session._id === sessionId
+                              ? "bg-primary/20 text-foreground"
+                              : "hover:bg-muted/60 text-foreground/80"
+                          )}
+                          whileHover={{ x: 2 }}
+                          transition={{ type: "spring", stiffness: 400, damping: 30 }}
+                        >
+                          <p className="text-sm truncate flex-1 pr-2">{session.title}</p>
+                          <button
+                            onClick={(e) => handleDeleteSession(session._id, e)}
+                            className="opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-destructive transition-opacity"
+                            title="Delete conversation"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </motion.div>
+                      ))
                     )}
-                    whileHover={{ scale: 1.02 }}
-                    whileTap={{ scale: 0.98 }}
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="font-medium text-sm">{conv.title}</span>
-                      {conv.unread > 0 && (
-                        <span className="w-5 h-5 rounded-full bg-primary text-primary-foreground text-xs flex items-center justify-center">
-                          {conv.unread}
-                        </span>
-                      )}
-                    </div>
-                    <span className="text-xs text-muted-foreground">{conv.date}</span>
-                  </motion.button>
-                ))}
+                  </>
+                )}
               </div>
             </motion.aside>
           )}
         </AnimatePresence>
 
-        {/* Chat Area */}
+        {/* ── Chat Area ── */}
         <div className="flex-1 flex flex-col max-h-[calc(100vh-6rem)]">
+
           {/* Chat Header */}
           <div className="p-4 border-b border-border/50 bg-card/30 backdrop-blur-xl">
             <div className="flex items-center gap-4">
-              <button
-                className="lg:hidden"
-                onClick={() => setSidebarOpen(true)}
-              >
+              <button className="lg:hidden" onClick={() => setSidebarOpen(true)}>
                 <Menu className="w-5 h-5" />
               </button>
               <motion.div
@@ -257,12 +336,22 @@ export default function Chat() {
 
           {/* Messages */}
           <div className="flex-1 overflow-y-auto p-4 space-y-4 scrollbar-anime">
+
+            {messages.length === 0 && !isTyping && (
+              <div className="flex flex-col items-center justify-center h-full gap-4 text-center opacity-50">
+                <Brain className="w-12 h-12 text-primary/40" />
+                <p className="text-sm text-muted-foreground">
+                  Start the conversation — your Digital Twin is listening.
+                </p>
+              </div>
+            )}
+
             {messages.map((message, index) => (
               <motion.div
                 key={message.id}
                 initial={{ opacity: 0, y: 20 }}
                 animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: index * 0.1 }}
+                transition={{ delay: index * 0.03 }}
                 className={cn(
                   "flex",
                   message.sender === "user" ? "justify-end" : "justify-start"
@@ -306,12 +395,7 @@ export default function Chat() {
                         key={i}
                         className="w-2 h-2 rounded-full bg-primary/60"
                         animate={{ y: [0, -6, 0] }}
-                        transition={{
-                          duration: 0.8,
-                          repeat: Infinity,
-                          delay: i * 0.15,
-                          ease: "easeInOut"
-                        }}
+                        transition={{ duration: 0.8, repeat: Infinity, delay: i * 0.15, ease: "easeInOut" }}
                       />
                     ))}
                   </div>
@@ -322,7 +406,7 @@ export default function Chat() {
             <div ref={messagesEndRef} />
           </div>
 
-          {/* Input Area */}
+          {/* Input */}
           <div className="p-4 border-t border-border/50 bg-card/30 backdrop-blur-xl">
             <div className="flex items-center gap-2">
               <div className="flex-1 relative">
@@ -339,7 +423,7 @@ export default function Chat() {
                 />
               </div>
 
-              {hasRecognitionSupport && (
+              {hasRecognitionSupport ? (
                 <AnimeButton
                   variant={isListening ? "neon" : "ghost"}
                   size="icon"
@@ -349,15 +433,8 @@ export default function Chat() {
                 >
                   <Mic className={cn("w-5 h-5", isListening && "text-black")} />
                 </AnimeButton>
-              )}
-
-              {!hasRecognitionSupport && (
-                <AnimeButton
-                  variant="ghost"
-                  size="icon"
-                  className="rounded-xl opacity-50 cursor-not-allowed"
-                  title="Voice Input Not Supported"
-                >
+              ) : (
+                <AnimeButton variant="ghost" size="icon" className="rounded-xl opacity-50 cursor-not-allowed">
                   <Mic className="w-5 h-5" />
                 </AnimeButton>
               )}
@@ -373,6 +450,7 @@ export default function Chat() {
               </AnimeButton>
             </div>
           </div>
+
         </div>
       </div>
     </div>

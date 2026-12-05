@@ -70,8 +70,9 @@ const runTwinSimulation = async (req, res) => {
 // @route   POST /api/twin/chat
 // @access  Private
 const chatWithTwinHandler = async (req, res) => {
-    const { message } = req.body;
+    const { message, sessionId } = req.body;
     if (!message) return res.status(400).json({ error: "Message is required." });
+    if (!sessionId) return res.status(400).json({ error: "sessionId is required." });
 
     try {
         const twin = await Twin.findOne({ user: req.user._id });
@@ -80,8 +81,9 @@ const chatWithTwinHandler = async (req, res) => {
         if (!twin) return res.status(404).json({ error: "Twin not found. Please configure your twin first." });
 
         // Save User Message
-        const userMsg = await Message.create({
+        await Message.create({
             user: req.user._id,
+            sessionId,
             sender: 'user',
             text: message,
             timestamp: new Date()
@@ -95,6 +97,7 @@ const chatWithTwinHandler = async (req, res) => {
         // Save Twin Response
         await Message.create({
             user: req.user._id,
+            sessionId,
             sender: 'twin',
             text: responseText,
             emotion: emotion,
@@ -109,18 +112,64 @@ const chatWithTwinHandler = async (req, res) => {
     }
 };
 
-// @desc    Get Chat History
-// @route   GET /api/twin/chat/history
+// @desc    Get Chat History for a session
+// @route   GET /api/twin/chat/history?sessionId=xxx
 // @access  Private
 const getChatHistory = async (req, res) => {
+    const { sessionId } = req.query;
     try {
-        const messages = await Message.find({ user: req.user._id })
-            .sort({ timestamp: 1 }) // Oldest first
-            .limit(50); // Limit to last 50 messages
+        const query = { user: req.user._id };
+        if (sessionId) query.sessionId = sessionId;
+
+        const messages = await Message.find(query)
+            .sort({ timestamp: 1 })
+            .limit(100);
         res.json(messages);
     } catch (error) {
         console.error("Get Chat History Error:", error);
         res.status(500).json({ error: "Failed to fetch chat history." });
+    }
+};
+
+// @desc    Get all sessions (list of conversations) for sidebar
+// @route   GET /api/twin/chat/sessions
+// @access  Private
+const getSessions = async (req, res) => {
+    try {
+        // Get the first user message per session to use as the title
+        const sessions = await Message.aggregate([
+            { $match: { user: req.user._id, sender: 'user' } },
+            { $sort: { timestamp: 1 } },
+            {
+                $group: {
+                    _id: '$sessionId',
+                    title: { $first: '$text' },
+                    createdAt: { $first: '$timestamp' },
+                    updatedAt: { $last: '$timestamp' }
+                }
+            },
+            { $sort: { updatedAt: -1 } }
+        ]);
+        res.json(sessions);
+    } catch (error) {
+        console.error("Get Sessions Error:", error);
+        res.status(500).json({ error: "Failed to fetch sessions." });
+    }
+};
+
+// @desc    Clear Chat History for a session (or all)
+// @route   DELETE /api/twin/chat/history
+// @access  Private
+const clearChatHistory = async (req, res) => {
+    const { sessionId } = req.body;
+    try {
+        const query = { user: req.user._id };
+        if (sessionId) query.sessionId = sessionId;
+        await Message.deleteMany(query);
+        res.json({ message: "Chat history cleared successfully." });
+    } catch (error) {
+        console.error("Clear Chat History Error:", error);
+        res.status(500).json({ error: "Failed to clear chat history." });
     }
 };
 
@@ -129,5 +178,7 @@ module.exports = {
     updateTwinProfile,
     runTwinSimulation,
     chatWithTwinHandler,
-    getChatHistory
+    getChatHistory,
+    clearChatHistory,
+    getSessions
 };

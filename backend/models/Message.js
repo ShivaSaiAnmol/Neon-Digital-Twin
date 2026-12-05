@@ -6,6 +6,11 @@ const MessageSchema = new mongoose.Schema({
         ref: 'User',
         required: true
     },
+    sessionId: {
+        type: String,
+        required: true,
+        index: true
+    },
     sender: {
         type: String,
         enum: ['user', 'twin'],

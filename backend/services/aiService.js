@@ -2,6 +2,22 @@ const { OpenAI } = require('openai');
 const axios = require('axios');
 require('dotenv').config();
 
+// Gemini REST helper with automatic retry on 429 rate-limit errors
+const geminiRequest = async (url, payload, retries = 3, delayMs = 2000) => {
+    for (let attempt = 1; attempt <= retries; attempt++) {
+        try {
+            return await axios.post(url, payload);
+        } catch (error) {
+            if (error.response?.status === 429 && attempt < retries) {
+                console.warn(`[AI] Rate limit hit, retrying in ${delayMs}ms (attempt ${attempt}/${retries})...`);
+                await new Promise(resolve => setTimeout(resolve, delayMs * attempt));
+            } else {
+                throw error;
+            }
+        }
+    }
+};
+
 const runSimulation = async (scenario, twinProfile, userMetrics) => {
     const provider = process.env.AI_PROVIDER || 'gemini';
     const systemPrompt = `
@@ -51,7 +67,7 @@ const runSimulation = async (scenario, twinProfile, userMetrics) => {
         } else {
             // Gemini via direct REST API (more reliable than SDK for model aliases)
             const API_KEY = process.env.GEMINI_API_KEY;
-            const MODEL = "gemini-flash-latest";
+            const MODEL = "gemini-2.0-flash";
             const url = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent?key=${API_KEY}`;
 
             const payload = {
@@ -60,7 +76,7 @@ const runSimulation = async (scenario, twinProfile, userMetrics) => {
                 }]
             };
 
-            const response = await axios.post(url, payload);
+            const response = await geminiRequest(url, payload);
             const text = response.data.candidates[0].content.parts[0].text;
 
             // Clean up markdown code blocks if present
@@ -117,12 +133,12 @@ const chatWithTwin = async (message, twinProfile, userMetrics) => {
                 ],
                 model: "gpt-4o-mini",
             });
-            return completion.choices[0].message.content;
+            return { response: completion.choices[0].message.content, emotion: 'thoughtful' };
 
         } else {
             // Gemini via direct REST API (more reliable than SDK for model aliases)
             const API_KEY = process.env.GEMINI_API_KEY;
-            const MODEL = "gemini-flash-latest";
+            const MODEL = "gemini-2.0-flash";
             const url = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent?key=${API_KEY}`;
 
             const payload = {
@@ -131,9 +147,10 @@ const chatWithTwin = async (message, twinProfile, userMetrics) => {
                 }]
             };
 
-            const response = await axios.post(url, payload);
-            console.log('[AI Service] Gemini response received');
-            return response.data.candidates[0].content.parts[0].text;
+            const response = await geminiRequest(url, payload);
+            console.log('[AI Service] Gemini response received (with retry support)');
+            const responseText = response.data.candidates[0].content.parts[0].text;
+            return { response: responseText, emotion: 'thoughtful' };
         }
     } catch (error) {
         console.error("=== AI Chat Error ===");

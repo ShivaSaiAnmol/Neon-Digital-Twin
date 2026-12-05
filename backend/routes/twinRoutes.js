@@ -5,7 +5,9 @@ const {
     updateTwinProfile,
     runTwinSimulation,
     chatWithTwinHandler,
-    getChatHistory
+    getChatHistory,
+    clearChatHistory,
+    getSessions
 } = require('../controllers/twinController');
 const { protect } = require('../middleware/authMiddleware');
 
@@ -119,6 +121,21 @@ router.post('/chat', protect, chatWithTwinHandler);
  *       200:
  *         description: List of chat messages
  */
+router.get('/chat/sessions', protect, getSessions);
 router.get('/chat/history', protect, getChatHistory);
+
+/**
+ * @swagger
+ * /api/twin/chat/history:
+ *   delete:
+ *     summary: Clear Chat History
+ *     tags: [Twin]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Chat history cleared
+ */
+router.delete('/chat/history', protect, clearChatHistory);
 
 module.exports = router;
